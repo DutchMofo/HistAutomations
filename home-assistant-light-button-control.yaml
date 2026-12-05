@@ -1,0 +1,151 @@
+blueprint:
+  name: Dual Light Remote Control (Press/Hold)
+  description: >
+    Controls two separate light entities from a single Zigbee2MQTT action
+    entity (domain: event) whose event_type attribute reports press,
+    press_release, hold, hold_release, and whose "button" attribute
+    reports which physical button (left or right) triggered it. Note that
+    for event-domain entities the entity's main state is just a
+    timestamp — the actual event type and button live in its attributes,
+    which is what this blueprint watches.
+
+    - A short press (press_release) toggles the light matching the
+      "button" attribute (left or right).
+    - Holding (hold) checks that light's brightness once at the start of
+      the hold and brightens it in steps if it was below the configured
+      threshold, or dims it in steps otherwise — this direction is fixed
+      for the whole hold so it won't flip back and forth as the brightness
+      crosses the threshold. Adjustment stops automatically as soon as the
+      entity's state changes away from "hold", or its "button" attribute
+      no longer matches the button that started this particular hold
+      (e.g. you switch to holding the other button).
+    - Uses mode: single because many Zigbee2MQTT devices repeatedly send
+      "hold" while a button stays physically held (rather than sending it
+      once). Only the first hold event starts the adjustment loop and
+      locks in its direction; repeated hold events that arrive while it's
+      already running are ignored, so the direction and timing stay fixed
+      for the whole physical hold instead of restarting or stacking
+      duplicate loops. One tradeoff: while a hold is in progress, a quick
+      press of the *other* button won't register until the hold's loop
+      finishes (this is rarely noticeable in practice, since it only
+      applies while you're actively holding something).
+  domain: automation
+  source_url: https://raw.githubusercontent.com/DutchMofo/HistAutomations/refs/heads/master/home-assistant-light-button-control.yaml
+  input:
+    remote_entity:
+      name: Remote / Controller Entity
+      description: >
+        The Zigbee2MQTT action entity reporting press / press_release /
+        hold / hold_release, with a "button" attribute of "left" or
+        "right".
+      selector:
+        entity: {}
+    left_light:
+      name: Left Light
+      description: Light entity controlled by the "left" button.
+      selector:
+        entity:
+          domain: light
+    right_light:
+      name: Right Light
+      description: Light entity controlled by the "right" button.
+      selector:
+        entity:
+          domain: light
+    brightness_threshold:
+      name: Brightness Threshold (%)
+      description: >
+        While holding, the light brightens if its current brightness is
+        below this value, and dims if it is at or above this value.
+      default: 30
+      selector:
+        number:
+          min: 1
+          max: 99
+          unit_of_measurement: "%"
+          mode: slider
+    brightness_step:
+      name: Brightness Step (%)
+      description: How much brightness changes per step while holding.
+      default: 5
+      selector:
+        number:
+          min: 1
+          max: 25
+          unit_of_measurement: "%"
+          mode: slider
+    step_interval:
+      name: Step Interval (seconds)
+      description: How often the brightness is adjusted while holding.
+      default: 0.5
+      selector:
+        number:
+          min: 0.1
+          max: 3
+          step: 0.1
+          unit_of_measurement: "s"
+          mode: slider
+
+mode: single
+max_exceeded: silent
+
+trigger:
+  - platform: state
+    entity_id: !input remote_entity
+    attribute: event_type
+    to: "press_release"
+    id: press_release
+  - platform: state
+    entity_id: !input remote_entity
+    attribute: event_type
+    to: "hold"
+    id: hold
+
+variables:
+  left_light_entity: !input left_light
+  right_light_entity: !input right_light
+  threshold: !input brightness_threshold
+  step_pct: !input brightness_step
+  interval: !input step_interval
+
+condition: []
+
+action:
+  - choose:
+      # --- Short press: toggle whichever light matches the button attribute ---
+      - conditions:
+          - condition: trigger
+            id: press_release
+        sequence:
+          - service: light.toggle
+            target:
+              entity_id: >
+                {{ left_light_entity if trigger.to_state.attributes.button == 'left' else right_light_entity }}
+
+      # --- Hold: brighten or dim until release ---
+      - conditions:
+          - condition: trigger
+            id: hold
+        sequence:
+          - variables:
+              target_light: >
+                {{ left_light_entity if trigger.to_state.attributes.button == 'left' else right_light_entity }}
+              target_button: "{{ trigger.to_state.attributes.button }}"
+              current_pct: >
+                {{ (state_attr(target_light, 'brightness') | float(0) / 255 * 100) | round(0) }}
+              step_signed: >
+                {{ step_pct if current_pct < threshold else -step_pct }}
+          - repeat:
+              while:
+                - condition: template
+                  value_template: >
+                    {{ state_attr(trigger.entity_id, 'event_type') == 'hold' and
+                       state_attr(trigger.entity_id, 'button') == target_button }}
+              sequence:
+                - service: light.turn_on
+                  target:
+                    entity_id: "{{ target_light }}"
+                  data:
+                    brightness_step_pct: "{{ step_signed }}"
+                - delay:
+                    seconds: "{{ interval }}"
