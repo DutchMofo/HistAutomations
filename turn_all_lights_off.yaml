@@ -1,0 +1,68 @@
+blueprint:
+  name: Turn off all lights on button press (with exclusions)
+  description: >
+    Turns off every light that is on, except the ones you exclude, when the
+    chosen button is pressed. Optionally turns off switches that power lights.
+  domain: automation
+  source_url: https://raw.githubusercontent.com/DutchMofo/HistAutomations/refs/heads/master/turn_all_lights_off.yaml
+  input:
+    trigger_button:
+      name: Button
+      description: Pressing this button runs the automation.
+      selector:
+        entity:
+          domain:
+            - input_button
+            - button
+    exclude_lights:
+      name: Lights to exclude
+      description: These lights will be left alone.
+      default: []
+      selector:
+        entity:
+          domain: light
+          multiple: true
+    light_switches:
+      name: Switches that control lights
+      description: >
+        Switches that power lights (e.g. a smart plug or wall switch).
+        Only the switches listed here are turned off.
+      default: []
+      selector:
+        entity:
+          domain: switch
+          multiple: true
+
+mode: single
+
+triggers:
+  - trigger: state
+    entity_id: !input trigger_button
+
+variables:
+  exclude_lights: !input exclude_lights
+  light_switches: !input light_switches
+  lights_to_turn_off: >
+    {{ states.light
+       | selectattr('state', 'eq', 'on')
+       | map(attribute='entity_id')
+       | reject('in', exclude_lights)
+       | list }}
+  switches_to_turn_off: >
+    {{ light_switches | select('is_state', 'on') | list }}
+
+actions:
+  - if:
+      - condition: template
+        value_template: "{{ lights_to_turn_off | count > 0 }}"
+    then:
+      - action: light.turn_off
+        target:
+          entity_id: "{{ lights_to_turn_off }}"
+  - if:
+      - condition: template
+        value_template: "{{ switches_to_turn_off | count > 0 }}"
+    then:
+      - action: switch.turn_off
+        target:
+          entity_id: "{{ switches_to_turn_off }}"
