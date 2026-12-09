@@ -121,6 +121,8 @@ action:
             target:
               entity_id: >
                 {{ left_light_entity if trigger.to_state.attributes.button == 'left' else right_light_entity }}
+          - delay:
+              milliseconds: 300
 
       # --- Hold: brighten or dim until release ---
       - conditions:
