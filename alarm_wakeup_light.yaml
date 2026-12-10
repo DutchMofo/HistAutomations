@@ -123,6 +123,18 @@ trigger:
 
 
 action:
+  # Step 1: switch the light on at 1% instantly (no fade)
+  - service: light.turn_on
+    target: !input light_target
+    data:
+      brightness_pct: 1
+      transition: 0
+
+  # Step 2: short pause so the light registers the 1% state before fading
+  - delay:
+      milliseconds: 500
+
+  # Step 3: fade up to the target brightness
   - service: light.turn_on
     target: !input light_target
     data:
